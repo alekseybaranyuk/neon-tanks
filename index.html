@@ -31,7 +31,7 @@ body{background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:13px
   background-image:radial-gradient(ellipse at 30% 20%, rgba(80,40,160,.18), transparent 60%),radial-gradient(ellipse at 80% 90%, rgba(255,61,242,.07), transparent 55%);}
 #app{display:flex;gap:20px;justify-content:center;align-items:center;min-height:100%;box-sizing:border-box;padding-block:16px;padding-inline:16px}
 #stage{position:relative;flex:0 0 auto;border-radius:6px;box-shadow:0 0 0 1px var(--line),0 0 60px rgba(57,243,255,.10),0 0 120px rgba(255,61,242,.06)}
-#cv{display:block;border-radius:6px;background:var(--bg);touch-action:none}
+#cv{display:block;border-radius:6px;background:var(--bg);touch-action:none;max-width:calc(100vw - 32px);max-height:calc(100vw - 32px)}
 #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(5,4,12,.72);backdrop-filter:blur(3px)}
 .card{max-width:min(460px,88%);text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
 .card h1{font-family:var(--display);font-weight:400;font-size:clamp(30px,6vw,52px);line-height:1;margin:0;letter-spacing:.02em;text-wrap:balance;
@@ -65,6 +65,7 @@ kbd{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--cyan);bor
 .item em{font-style:normal;color:var(--amber);font-weight:600;font-variant-numeric:tabular-nums}
 .item small{color:var(--dim)}
 .item.off{opacity:.45}
+.bonus-note{color:var(--dim);font-size:11px;padding-left:2px;font-variant-numeric:tabular-nums}
 .brain{display:flex;flex-direction:column;gap:10px}
 .gen{display:flex;justify-content:space-between;color:var(--dim);font-size:11px}
 .gen b{color:var(--fg);font-variant-numeric:tabular-nums}
@@ -86,7 +87,8 @@ kbd{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--cyan);bor
   .tb{border:1px solid rgba(57,243,255,.4);background:rgba(57,243,255,.06);color:var(--cyan);border-radius:10px;font-family:var(--display);font-size:16px;touch-action:none}
   .tb.fire{width:84px;height:84px;border-radius:50%;border-color:rgba(255,61,242,.6);color:var(--mag);background:rgba(255,61,242,.08)}
   .acts{display:flex;gap:8px;align-items:center}
-  .acts .tb.small{width:56px;height:56px;font-size:12px;color:var(--amber);border-color:rgba(255,177,61,.5)}
+  .smalls{display:flex;flex-direction:column;gap:6px}
+  .acts .tb.small{width:64px;height:40px;font-size:11px;color:var(--amber);border-color:rgba(255,177,61,.5)}
 }
 @media (max-width:960px){
   #app{flex-direction:column;align-items:center;justify-content:flex-start}
@@ -110,8 +112,11 @@ kbd{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--cyan);bor
         <span></span><button class="tb" data-t="2">▼</button><span></span>
       </div>
       <div class="acts">
-        <button class="tb small" data-a="turret">ТУР</button>
-        <button class="tb small" data-a="fort">БАЗА</button>
+        <div class="smalls">
+          <button class="tb small" data-a="turret">ТУР</button>
+          <button class="tb small" data-a="fort">БАЗА</button>
+          <button class="tb small" data-a="life">ЖИЗНЬ</button>
+        </div>
         <button class="tb fire" data-a="fire">ОГОНЬ</button>
       </div>
     </div>
@@ -130,6 +135,8 @@ kbd{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--cyan);bor
       <h2>Арсенал</h2>
       <div class="item" id="shopTurret"><kbd>E</kbd><span>Турель перед танком <small id="tCount">0/3</small></span><em>8 ◈</em></div>
       <div class="item" id="shopFort"><kbd>R</kbd><span>Отстроить стены базы</span><em>5 ◈</em></div>
+      <div class="item" id="shopLife"><kbd>L</kbd><span>Купить жизнь</span><em>15 ◈</em></div>
+      <small class="bonus-note" id="nextLife">Бонусная жизнь на 20 000 очков</small>
     </div>
     <section class="brain">
       <h2>Мозг противника</h2>
@@ -217,7 +224,7 @@ const ETYPES={
   armor:{speed:50, bspeed:340, hp:4, color:'#a879ff', score:400, coins:3},
 };
 const P_COLOR='#39f3ff', TURRET_COLOR='#9dff5c';
-const TURRET_COST=8, FORT_COST=5, MAX_TURRETS=3;
+const TURRET_COST=8, FORT_COST=5, LIFE_COST=15, MAX_TURRETS=3, MAX_LIVES=9, LIFE_SCORE=20000;
 
 // ============================ helpers
 const rnd=Math.random;
@@ -275,7 +282,7 @@ const Brain={
 Brain.load();
 
 // ============================ game state
-const G={state:'title', level:1, score:0, coins:0, lives:3, star:0, time:0,
+const G={state:'title', level:1, score:0, nextLife:20000, coins:0, lives:3, star:0, time:0,
   map:new Uint8Array(N*N), mapDirty:true, mapVer:0, tanks:[], bullets:[], particles:[], powerups:[], turrets:[],
   queue:[], spawning:[], spawnT:0, spawnIdx:0, spawned:0, total:20, killed:0,
   freezeT:0, shovelT:0, baseAlive:true, shake:0, msgT:0, introT:0, clearT:0, overT:0, heatT:0, bid:0, player:null, overReason:''};
@@ -536,6 +543,20 @@ function placeTurret(){
   G.mapVer++; SFX.build();
   ring(x+S/2,y+S/2,TURRET_COLOR,40);
 }
+function buyLife(){
+  const P=G.player; if(G.state!=='play')return;
+  const px=P?P.x+S/2:W/2, py=P?P.y-6:W/2;
+  if(G.lives>=MAX_LIVES){ floatText(px,py,'Максимум '+MAX_LIVES+' жизней','#ffb13d'); SFX.deny(); return }
+  if(G.coins<LIFE_COST){ floatText(px,py,'Нужно '+LIFE_COST+' монет','#ffb13d'); SFX.deny(); return }
+  G.coins-=LIFE_COST; G.lives++; SFX.power(); floatText(px,py,'+1 жизнь','#39f3ff'); if(P&&P.alive)ring(P.x+S/2,P.y+S/2,P_COLOR,60); hud.dirty=true;
+}
+function checkScoreLives(){
+  while(G.score>=G.nextLife){
+    G.nextLife+=LIFE_SCORE;
+    if(G.lives<MAX_LIVES){ G.lives++; SFX.power(); const P=G.player; floatText(P&&P.alive?P.x+S/2:W/2,P&&P.alive?P.y-6:W/2,'Бонусная жизнь!','#39f3ff'); if(P&&P.alive)ring(P.x+S/2,P.y+S/2,P_COLOR,70) }
+    hud.dirty=true;
+  }
+}
 function fortify(){
   const P=G.player; if(G.state!=='play')return;
   if(G.coins<FORT_COST){ if(P)floatText(P.x+S/2,P.y-6,'Нужно 5 монет','#ffb13d'); SFX.deny(); return }
@@ -679,7 +700,7 @@ function updateParticles(dt){
 }
 
 // ============================ game flow
-function newGame(){ G.level=1; G.score=0; G.coins=0; G.lives=3; G.star=0; startLevel(1) }
+function newGame(){ G.level=1; G.score=0; G.nextLife=LIFE_SCORE; G.coins=0; G.lives=3; G.star=0; startLevel(1) }
 function startLevel(n){
   G.level=n; G.tanks=[]; G.bullets=[]; G.particles=[]; G.powerups=[]; G.turrets=[];
   buildMap(n);
@@ -725,6 +746,7 @@ function update(dt){
     let mx=0; for(const v of Brain.heat)mx=Math.max(mx,v); if(mx>240)for(let i=0;i<169;i++)Brain.heat[i]*=.5 }
   G.tanks=G.tanks.filter(t=>t.alive||t.isPlayer);
   G.turrets=G.turrets.filter(t=>t.alive);
+  checkScoreLives();
   updateParticles(dt);
   // level clear
   if(G.state==='play'&&!G.queue.length&&!G.spawning.length&&!G.tanks.some(t=>!t.isPlayer&&t.alive)){ G.state='clear'; G.clearT=3; Brain.save(); hud.dirtyBrain=true }
@@ -754,6 +776,7 @@ addEventListener('keydown',e=>{
   if(e.repeat)return;
   if(e.code==='KeyE')placeTurret();
   if(e.code==='KeyR')fortify();
+  if(e.code==='KeyL')buyLife();
   if(e.code==='KeyM'){ muted=!muted }
   if(e.code==='KeyP'||e.code==='Escape')togglePause();
   if(e.code==='Enter'){ if(G.state==='title'||G.state==='over'){ e.preventDefault(); newGame() } else if(G.state==='paused')togglePause() }
@@ -763,7 +786,7 @@ addEventListener('blur',()=>{ input.stack.length=0; input.fire=false; if(G.state
 document.querySelectorAll('#touch .tb').forEach(b=>{
   const down=ev=>{ ev.preventDefault(); audio(); b.setPointerCapture?.(ev.pointerId);
     if(b.dataset.t!==undefined){ const k='T'+b.dataset.t; if(!input.stack.includes(k))input.stack.push(k) }
-    else if(b.dataset.a==='fire')input.fire=true; else if(b.dataset.a==='turret')placeTurret(); else if(b.dataset.a==='fort')fortify();
+    else if(b.dataset.a==='fire')input.fire=true; else if(b.dataset.a==='turret')placeTurret(); else if(b.dataset.a==='fort')fortify(); else if(b.dataset.a==='life')buyLife();
     if(G.state==='title'||G.state==='over')newGame() };
   const up=ev=>{ if(b.dataset.t!==undefined){ const i=input.stack.indexOf('T'+b.dataset.t); if(i>=0)input.stack.splice(i,1) } else if(b.dataset.a==='fire')input.fire=false };
   b.addEventListener('pointerdown',down); b.addEventListener('pointerup',up); b.addEventListener('pointercancel',up); b.addEventListener('pointerleave',up);
@@ -780,7 +803,8 @@ function hideOverlay(){ overlay.hidden=true }
 function showTitle(){
   showOverlay(`<h1>Неоновые <span class="m">танки</span></h1>
   <p>Защити базу внизу поля. Двадцать вражеских танков в каждой волне, и после каждого боя они учатся воевать против тебя.</p>
-  <div class="keys"><kbd>WASD / стрелки</kbd><span>ехать</span><kbd>Пробел</kbd><span>стрелять</span><kbd>E</kbd><span>турель за 8 монет</span><kbd>R</kbd><span>отстроить стены базы за 5</span></div>
+  <div class="keys"><kbd>WASD / стрелки</kbd><span>ехать</span><kbd>Пробел</kbd><span>стрелять</span><kbd>E</kbd><span>турель за 8 монет</span><kbd>R</kbd><span>отстроить стены базы за 5</span><kbd>L</kbd><span>купить жизнь за 15</span></div>
+  <p>Каждые 20 000 очков дают бонусную жизнь.</p>
   <button class="btn" id="ovBtn" type="button">В бой · Enter</button>`, newGame);
 }
 function showOver(){
@@ -793,8 +817,9 @@ const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
 let K=1;
 const mapCache=document.createElement('canvas'), forestCache=document.createElement('canvas');
 function resize(){
-  const wide=innerWidth>960;
-  const availW=(wide?innerWidth-32-300-20:Math.min(innerWidth-32,640));
+  const vw=Math.min(innerWidth,document.documentElement.clientWidth||innerWidth);
+  const wide=vw>960;
+  const availW=(wide?vw-32-300-20:Math.min(vw-32,640));
   const availH=wide?innerHeight-32:innerHeight*.72;
   const size=Math.max(260,Math.floor(Math.min(availW,availH,900)));
   cv.style.width=cv.style.height=size+'px';
@@ -802,6 +827,7 @@ function resize(){
   cv.width=cv.height=Math.round(size*dpr); K=cv.width/W; G.mapDirty=true;
 }
 addEventListener('resize',resize);
+addEventListener('load',resize);
 function bake(){
   for(const c of [mapCache,forestCache]){ c.width=c.height=Math.ceil(W*K) }
   const m=mapCache.getContext('2d'), f=forestCache.getContext('2d');
@@ -1003,7 +1029,8 @@ function updateHud(dt){
   const remaining=G.queue.length+G.spawning.length+G.tanks.filter(t=>!t.isPlayer&&t.alive).length;
   [...foes.children].forEach((c,i)=>c.className=i<remaining?'':'gone');
   const tc=G.turrets.filter(t=>t.alive).length; $('tCount').textContent=tc+'/'+MAX_TURRETS;
-  $('shopTurret').classList.toggle('off',G.coins<TURRET_COST||tc>=MAX_TURRETS); $('shopFort').classList.toggle('off',G.coins<FORT_COST);
+  $('shopTurret').classList.toggle('off',G.coins<TURRET_COST||tc>=MAX_TURRETS); $('shopFort').classList.toggle('off',G.coins<FORT_COST); $('shopLife').classList.toggle('off',G.coins<LIFE_COST||G.lives>=MAX_LIVES);
+  $('nextLife').textContent='Бонусная жизнь на '+(G.nextLife||LIFE_SCORE).toLocaleString('ru-RU')+' очков';
   if(hud.dirtyBrain){ hud.dirtyBrain=false; drawBrain() }
 }
 function drawBrain(){
