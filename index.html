@@ -33,7 +33,8 @@ body{background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:13px
 #stage{position:relative;flex:0 0 auto;border-radius:6px;box-shadow:0 0 0 1px var(--line),0 0 60px rgba(57,243,255,.10),0 0 120px rgba(255,61,242,.06)}
 #cv{display:block;border-radius:6px;background:var(--bg);touch-action:none;max-width:calc(100vw - 32px);max-height:calc(100vw - 32px)}
 #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:6px;background:rgba(5,4,12,.72);backdrop-filter:blur(3px)}
-.card{max-width:min(460px,88%);text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
+.card{max-width:min(460px,88%);max-height:90%;overflow-y:auto;box-sizing:border-box;padding:6px;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
+.card>*{flex-shrink:0}
 .card h1{font-family:var(--display);font-weight:400;font-size:clamp(30px,6vw,52px);line-height:1;margin:0;letter-spacing:.02em;text-wrap:balance;
   color:var(--fg);text-shadow:0 0 18px rgba(57,243,255,.75),0 0 2px #fff}
 .card h1 .m{color:var(--mag);text-shadow:0 0 18px rgba(255,61,242,.8),0 0 2px #fff}
@@ -669,7 +670,7 @@ function takePowerup(p){
     case 'helmet': P.shieldT=10; break;
     case 'clock': G.freezeT=8; break;
     case 'shovel': G.shovelT=16; setFort(STEEL); break;
-    case 'tank': G.lives++; break;
+    case 'tank': G.lives=Math.min(MAX_LIVES,G.lives+1); break;
     case 'coins': G.coins+=6; break;
   }
   hud.dirty=true;
@@ -702,6 +703,7 @@ function updateParticles(dt){
 // ============================ game flow
 function newGame(){ G.level=1; G.score=0; G.nextLife=LIFE_SCORE; G.coins=0; G.lives=3; G.star=0; startLevel(1) }
 function startLevel(n){
+  G.waveTraits=Brain.avg(); G.waveHeat=new Uint32Array(169);
   G.level=n; G.tanks=[]; G.bullets=[]; G.particles=[]; G.powerups=[]; G.turrets=[];
   buildMap(n);
   G.queue=makeQueue(n); G.spawning=[]; G.spawnT=.6; G.spawnIdx=0; G.spawned=0; G.killed=0;
@@ -715,7 +717,7 @@ function update(dt){
   G.time+=dt;
   if(G.shake>0)G.shake=Math.max(0,G.shake-dt*30);
   if(G.state==='intro'){ G.introT-=dt; updateParticles(dt); if(G.introT<=0)G.state='play'; return }
-  if(G.state==='clear'){ G.clearT-=dt; updateParticles(dt); if(G.clearT<=0)startLevel(G.level+1); return }
+  if(G.state==='clear'){ updateParticles(dt); return }
   if(G.state==='dying'){ G.overT-=dt; updateParticles(dt); updateBullets(dt); if(G.overT<=0){ G.state='over'; showOver() } return }
   if(G.state!=='play')return;
   const P=G.player;
@@ -743,13 +745,14 @@ function update(dt){
   if(G.shovelT>0){ G.shovelT-=dt; if(G.shovelT<=0)setFort(BRICK) }
   // learn where the player likes to be
   G.heatT-=dt; if(P&&P.alive&&G.heatT<=0){ G.heatT=.25; const bx=clamp(Math.floor((P.x+S/2)/S),0,12), by=clamp(Math.floor((P.y+S/2)/S),0,12); Brain.heat[by*13+bx]+=1;
+    G.waveHeat[by*13+bx]++;
     let mx=0; for(const v of Brain.heat)mx=Math.max(mx,v); if(mx>240)for(let i=0;i<169;i++)Brain.heat[i]*=.5 }
   G.tanks=G.tanks.filter(t=>t.alive||t.isPlayer);
   G.turrets=G.turrets.filter(t=>t.alive);
   checkScoreLives();
   updateParticles(dt);
   // level clear
-  if(G.state==='play'&&!G.queue.length&&!G.spawning.length&&!G.tanks.some(t=>!t.isPlayer&&t.alive)){ G.state='clear'; G.clearT=3; Brain.save(); hud.dirtyBrain=true }
+  if(G.state==='play'&&!G.queue.length&&!G.spawning.length&&!G.tanks.some(t=>!t.isPlayer&&t.alive)){ G.state='clear'; Brain.save(); hud.dirtyBrain=true; showWaveReport() }
 }
 function updatePlayer(dt){
   const P=G.player; if(!P)return;
@@ -800,6 +803,43 @@ function togglePause(){
 const overlay=document.getElementById('overlay'), ovCard=document.getElementById('ovCard');
 function showOverlay(html,onBtn){ ovCard.innerHTML=html; overlay.hidden=false; const b=document.getElementById('ovBtn'); if(b){ b.onclick=()=>{audio();onBtn()}; b.focus({preventScroll:true}) } }
 function hideOverlay(){ overlay.hidden=true }
+function waveReport(){
+  const current=Brain.avg();
+  const changes=TRAITS.map(k=>({k,d:current[k]-(G.waveTraits||current)[k]})).sort((a,b)=>Math.abs(b.d)-Math.abs(a.d));
+  const top=changes[0];
+  const tactics={
+    aggr:['чаще охотиться за танком','чаще атаковать базу'],
+    lead:['сильнее упрежать движение при стрельбе','меньше упрежать движение при стрельбе'],
+    dodge:['чаще уклоняться от снарядов','реже уклоняться от снарядов'],
+    ambush:['чаще выбирать засады','реже выбирать засады'],
+    flank:['чаще выбирать обходные маршруты','реже выбирать обходные маршруты'],
+    brick:['охотнее прокладывать путь через кирпич','чаще обходить кирпичные стены'],
+    fire:['стрелять чаще','стрелять реже']
+  };
+  const adaptation=Math.abs(top.d)>=.03
+    ? 'По итогам волны отбор усилил склонность врагов '+tactics[top.k][top.d>0?0:1]+'.'
+    : 'За эту волну явного сдвига в тактике нет: враги продолжают пробовать разные варианты.';
+  const zones=[0,0,0]; let total=0;
+  for(let i=0;i<169;i++){const v=(G.waveHeat||[])[i]||0; zones[i%13<4?0:i%13>8?2:1]+=v; total+=v}
+  const zone=zones.indexOf(Math.max(...zones));
+  const movement=total>=20
+    ? 'В этой волне ты провёл '+Math.round(zones[zone]/total*100)+'% времени '+['слева','в центре','справа'][zone]+'. Эти позиции пополняют память для будущих засад.'
+    : 'Для разбора твоих маршрутов пока мало наблюдений.';
+  const tip=Math.abs(top.d)>=.03&&top.k==='aggr'&&top.d<0
+    ? 'Держи путь к базе под контролем: охрана важнее погони.'
+    : 'Меняй позиции и сохраняй путь для возвращения к базе.';
+  return {adaptation,movement,tip};
+}
+function showWaveReport(){
+  input.stack.length=0; input.fire=false;
+  const report=waveReport();
+  showOverlay(`<h1>Волна отбита</h1><div class="big">Разбор волны ${G.level}</div>
+    <p>${report.adaptation}</p><p>${report.movement}</p><p>${report.tip}</p>
+    <button class="btn" id="ovBtn" type="button">Уровень ${G.level+1} · В бой</button>`,()=>{
+      if(G.state!=='clear')return;
+      input.stack.length=0; input.fire=false; startLevel(G.level+1);
+    });
+}
 function showTitle(){
   showOverlay(`<h1>Неоновые <span class="m">танки</span></h1>
   <p>Защити базу внизу поля. Двадцать вражеских танков в каждой волне, и после каждого боя они учатся воевать против тебя.</p>
